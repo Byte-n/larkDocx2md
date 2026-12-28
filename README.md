@@ -115,6 +115,7 @@ npx -y lark-docx2md@latest get-titles --agent --url <url>
 | QuoteContainer      | 引用容器    | `> 子块内容`                   |
 | Grid / GridColumn   | 分栏布局    | 展平为子块内容                    |
 | Sheet               | 电子表格    | GFM 表格（合并单元格自动展开）          |
+| Synced Block        | 同步块     | 展平为子块内容（引用块自动拉取源文档内容）      |
 
 ### 支持的行内样式
 

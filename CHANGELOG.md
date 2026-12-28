@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.6
+
+### Features
+
+- **同步块支持**：新增同步块源块（`block_type=49`）与引用块（`block_type=50`）专用解析；源块按子块内容透明输出，引用块自动拉取源文档对应块及其子孙块并转为 Markdown，支持同步块内图片/画板/表格后处理，解析失败时降级为占位文本
+- **标题过滤日志降噪**：`--filter-title` / `--filter-title-block-id` 过滤后自动裁剪 `page.children`，消除大量无关的 `Missing child block` 警告
+
 ## 0.8.5
 
 ### Features

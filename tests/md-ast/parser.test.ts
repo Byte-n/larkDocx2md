@@ -355,6 +355,45 @@ describe('Parser - end-to-end', () => {
     expect(ast.children[2]).toEqual({ type: 'whiteboard', token: 'BOARD_T' });
   });
 
+  it('parses synced block source (type 49) and reference (type 50)', () => {
+    const blocks: DocxBlock[] = [
+      b({ block_id: 'root', block_type: 1, children: ['src', 'ref'] }),
+      b({
+        block_id: 'src',
+        block_type: 49,
+        parent_id: 'root',
+        children: ['p1'],
+        source_synced: { elements: [textRun('同步块')] } as any,
+      }),
+      b({ block_id: 'p1', block_type: 2, parent_id: 'src', text: { elements: [textRun('同步内容')] } }),
+      b({
+        block_id: 'ref',
+        block_type: 50,
+        parent_id: 'root',
+        reference_synced: { source_document_id: 'DOC_A', source_block_id: 'SRC_A' } as any,
+      }),
+    ];
+    const ast = buildParser().parse(doc, blocks);
+    if (ast.type !== 'page') throw new Error();
+    expect(ast.children).toHaveLength(2);
+    expect(ast.children[0]).toMatchObject({
+      type: 'syncedBlock',
+      children: [{ type: 'paragraph', children: [{ type: 'text', content: '同步内容' }] }],
+    });
+    // source_synced 中的占位文本“同步块”不应进入 AST
+    expect(JSON.stringify(ast.children[0])).not.toContain('同步块');
+    expect(ast.children[1]).toEqual({
+      type: 'syncedBlockRef',
+      sourceDocumentId: 'DOC_A',
+      sourceBlockId: 'SRC_A',
+    });
+
+    const ser = new MdSerializer();
+    registerBuiltinSerializers(ser);
+    // 源块透明渲染子内容；未解析的引用块不输出内容
+    expect(ser.serialize(ast)).toBe('同步内容\n\n');
+  });
+
   it('parses quote (inline) and quoteContainer (block)', () => {
     const blocks: DocxBlock[] = [
       b({ block_id: 'root', block_type: 1, children: ['q1', 'qc'] }),

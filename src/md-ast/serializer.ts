@@ -280,6 +280,22 @@ const gridSerializer: NodeSerializer = {
   },
 };
 
+const syncedBlockSerializer: NodeSerializer = {
+  type: 'syncedBlock',
+  serialize (node, ctx) {
+    if (node.type !== 'syncedBlock') return '';
+    return node.children.map(child => ctx.serialize(child)).join('');
+  },
+};
+
+const syncedBlockRefSerializer: NodeSerializer = {
+  type: 'syncedBlockRef',
+  serialize () {
+    // 引用块应在 transformer 阶段被解析为 syncedBlock；未解析时不输出内容
+    return '';
+  },
+};
+
 const htmlSerializer: NodeSerializer = {
   type: 'html',
   serialize (node) {
@@ -319,6 +335,8 @@ export function registerBuiltinSerializers (serializer: MdSerializer): void {
   serializer.register(whiteboardSerializer);
   serializer.register(tableSerializer);
   serializer.register(gridSerializer);
+  serializer.register(syncedBlockSerializer);
+  serializer.register(syncedBlockRefSerializer);
   serializer.register(htmlSerializer);
   serializer.register(sheetResolvedSerializer);
 }

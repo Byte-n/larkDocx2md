@@ -29,6 +29,7 @@ function mockClient (overrides: Partial<LarkClient> = {}): LarkClient {
     getWikiNodeInfo: vi.fn(),
     getDocxDocument: vi.fn(),
     getDocxBlocks: vi.fn(),
+    getDocxBlockWithDescendants: vi.fn(),
     batchGetTmpDownloadUrl: vi.fn().mockResolvedValue({}),
     downloadImage: vi.fn(),
     getWhiteboardNodes: vi.fn().mockResolvedValue([]),
@@ -501,6 +502,72 @@ describe('MdTransformer - deep AST traversal', () => {
     // 画板 token 被收集，生成的 SVG 路径回填到行内 image
     expect(content[1].type).toBe('image');
     expect(content[1].src).toBe(path.join('static', 'WBTOK.svg'));
+  });
+
+  it('resolves synced block references into source subtree and resolves nested images', async () => {
+    const getDocxBlockWithDescendants = vi.fn().mockResolvedValue([
+      { block_id: 'SRC', block_type: 49, children: ['H', 'IMG', 'P'], source_synced: { elements: [] } },
+      { block_id: 'H', block_type: 4, parent_id: 'SRC', heading2: { elements: [{ text_run: { content: '同步标题' } }] } },
+      { block_id: 'IMG', block_type: 27, parent_id: 'SRC', image: { token: 'SYNC_IMG' } },
+      { block_id: 'P', block_type: 2, parent_id: 'SRC', text: { elements: [{ text_run: { content: '同步正文' } }] } },
+    ]);
+    const client = mockClient({
+      getDocxBlockWithDescendants,
+      batchGetTmpDownloadUrl: vi.fn().mockResolvedValue({ SYNC_IMG: 'https://cdn/sync.png' }),
+    } as any);
+    const tr = new MdTransformer(client, makeOpts({ imageMode: 'online' }));
+    const ast: MdBlockNode = {
+      type: 'page', title: [],
+      children: [
+        { type: 'syncedBlockRef', sourceDocumentId: 'DOC_A', sourceBlockId: 'SRC' },
+      ],
+    };
+    await tr.transform(ast);
+    const child = (ast as any).children[0];
+    expect(child.type).toBe('syncedBlock');
+    expect(child.children.map((c: any) => c.type)).toEqual(['heading', 'image', 'paragraph']);
+    // 同步块内部的图片 token 也要在后处理中被解析
+    expect(child.children[1].src).toBe('https://cdn/sync.png');
+
+    const ser = new (await import('../../src/md-ast/serializer.js')).MdSerializer();
+    (await import('../../src/md-ast/serializer.js')).registerBuiltinSerializers(ser);
+    expect(ser.serialize(ast)).toBe('## 同步标题\n\n![图片-SYNC_IMG](https://cdn/sync.png)\n同步正文\n\n');
+  });
+
+  it('deduplicates repeated synced block references and caches result', async () => {
+    const getDocxBlockWithDescendants = vi.fn().mockResolvedValue([
+      { block_id: 'SRC', block_type: 49, children: ['P'], source_synced: { elements: [] } },
+      { block_id: 'P', block_type: 2, parent_id: 'SRC', text: { elements: [{ text_run: { content: 'x' } }] } },
+    ]);
+    const client = mockClient({ getDocxBlockWithDescendants } as any);
+    const tr = new MdTransformer(client, makeOpts());
+    const ast: MdBlockNode = {
+      type: 'page', title: [],
+      children: [
+        { type: 'syncedBlockRef', sourceDocumentId: 'DOC_A', sourceBlockId: 'SRC' },
+        { type: 'syncedBlockRef', sourceDocumentId: 'DOC_A', sourceBlockId: 'SRC' },
+      ],
+    };
+    await tr.transform(ast);
+    expect(getDocxBlockWithDescendants).toHaveBeenCalledTimes(1);
+    expect((ast as any).children.every((c: any) => c.type === 'syncedBlock')).toBe(true);
+  });
+
+  it('falls back to a placeholder paragraph when synced block fetch fails', async () => {
+    const client = mockClient({
+      getDocxBlockWithDescendants: vi.fn().mockRejectedValue(new Error('no permission')),
+    } as any);
+    const tr = new MdTransformer(client, makeOpts());
+    const ast: MdBlockNode = {
+      type: 'page', title: [],
+      children: [
+        { type: 'syncedBlockRef', sourceDocumentId: 'DOC_A', sourceBlockId: 'SRC' },
+      ],
+    };
+    await expect(tr.transform(ast)).resolves.toBeUndefined();
+    const child = (ast as any).children[0];
+    expect(child.type).toBe('paragraph');
+    expect(child.children[0].content).toContain('DOC_A#SRC');
   });
 
   it('does nothing when AST has no image/whiteboard/sheet', async () => {

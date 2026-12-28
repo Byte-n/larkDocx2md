@@ -100,6 +100,45 @@ export async function createClient (cliAppId?: string, cliAppSecret?: string, lo
   }
 
   /**
+   * 获取指定块及其全部子孙块（用于解析同步块引用）。
+   * documentBlockChildren.get(with_descendants) 可能一并返回根块，这里再补一次
+   * documentBlock.get 并按 block_id 去重，确保根块一定在结果里。
+   */
+  async function getDocxBlockWithDescendants (docToken: string, blockId: string): Promise<DocxBlock[]> {
+    const rootData = await call('getDocxBlock', () =>
+      client.docx.v1.documentBlock.get({
+        path: { document_id: docToken, block_id: blockId },
+      }),
+    );
+    const blocks: DocxBlock[] = [];
+    const seen = new Set<string>();
+    const add = (b: DocxBlock) => {
+      if (b.block_id && seen.has(b.block_id)) return;
+      if (b.block_id) seen.add(b.block_id);
+      blocks.push(b);
+    };
+    if (rootData.block) add(rootData.block as DocxBlock);
+
+    let pageToken: string | undefined;
+    for (let i = 0; true; i++) {
+      if (i > 0) {
+        // 单个应用调用频率上限为每秒 5 次
+        await sleep(50);
+      }
+      const data = await call('getDocxBlockChildren', () =>
+        client.docx.v1.documentBlockChildren.get({
+          path: { document_id: docToken, block_id: blockId },
+          params: { page_size: 500, with_descendants: true, page_token: pageToken },
+        }),
+      );
+      for (const b of (data.items ?? []) as DocxBlock[]) add(b);
+      if (!data.has_more) break;
+      pageToken = data.page_token;
+    }
+    return blocks;
+  }
+
+  /**
    *
    * @param fileTokens 一次最多可传递 5 个素材的 token
    * @return {Record<string, string>} Record<token, downloadLink>
@@ -203,7 +242,7 @@ export async function createClient (cliAppId?: string, cliAppSecret?: string, lo
   }
 
   return {
-    getWikiNodeInfo, getDocxDocument, getDocxBlocks, downloadImage, batchGetTmpDownloadUrl, getWhiteboardNodes,
+    getWikiNodeInfo, getDocxDocument, getDocxBlocks, getDocxBlockWithDescendants, downloadImage, batchGetTmpDownloadUrl, getWhiteboardNodes,
     downloadWhiteboardAsImage, getSpreadsheetInfo, listSheets, getSheetMeta, readSheetValues,
   };
 }

@@ -9,6 +9,8 @@ import { cellToMd, expandMerges, trimTrailingEmpty, columnIndexToLetter } from '
 import type { ResolvedSheet } from '../sheet/index.js';
 import { createLogger } from '../lib/logger.js';
 import type { MdBlockNode, MdInlineNode } from './types.js';
+import { Parser } from './parser.js';
+import { registerBuiltinParsers } from './parsers/index.js';
 
 const logger = createLogger('transformer');
 
@@ -24,6 +26,9 @@ export class MdTransformer {
   ) {}
 
   async transform (ast: MdBlockNode): Promise<void> {
+    // 0. Resolve synced block references (may inject new image/whiteboard/sheet nodes)
+    await this.resolveSyncedRefs(ast);
+
     // 1. Collect tokens
     const { imageTokens, whiteboardTokens, sheetRefs } = collectTokens(ast);
 
@@ -38,6 +43,66 @@ export class MdTransformer {
 
     // 5. Replace in AST
     replaceInAst(ast, imageMap, whiteboardMap, sheetMap);
+  }
+
+  // ─── Synced Block Reference Resolution ─────────────────────────────────────
+
+  private async resolveSyncedRefs (ast: MdBlockNode): Promise<void> {
+    const client = this.client;
+    const cache = new Map<string, MdBlockNode>();
+    const resolving = new Set<string>();
+
+    const unresolved = (sourceDocumentId: string, sourceBlockId: string): MdBlockNode => ({
+      type: 'paragraph',
+      children: [{ type: 'text', content: `[同步块引用：${sourceDocumentId}#${sourceBlockId}]` }],
+    });
+
+    async function resolveNested (node: MdBlockNode): Promise<void> {
+      for (const arr of blockChildArrays(node)) {
+        for (let i = 0; i < arr.length; i++) {
+          const child = arr[i]!;
+          if (child.type === 'syncedBlockRef') {
+            arr[i] = await resolveRef(child.sourceDocumentId, child.sourceBlockId);
+          } else {
+            await resolveNested(child);
+          }
+        }
+      }
+    }
+
+    async function resolveRef (sourceDocumentId: string, sourceBlockId: string): Promise<MdBlockNode> {
+      const key = `${sourceDocumentId}/${sourceBlockId}`;
+      const cached = cache.get(key);
+      if (cached) return cached;
+      if (resolving.has(key)) {
+        logger.warn(`Circular synced block reference detected: ${key}`);
+        return unresolved(sourceDocumentId, sourceBlockId);
+      }
+      if (!sourceDocumentId || !sourceBlockId) {
+        logger.warn(`Invalid synced block reference: ${key}`);
+        return unresolved(sourceDocumentId, sourceBlockId);
+      }
+      resolving.add(key);
+      try {
+        logger.info('Resolving synced block reference:', key);
+        const blocks = await client.getDocxBlockWithDescendants(sourceDocumentId, sourceBlockId);
+        const parser = new Parser();
+        registerBuiltinParsers(parser);
+        const node = parser.parse({ documentId: sourceBlockId, title: '' }, blocks);
+        await resolveNested(node);
+        cache.set(key, node);
+        return node;
+      } catch (e: any) {
+        logger.warn(`Failed to resolve synced block reference ${key}:`, e.message);
+        const node = unresolved(sourceDocumentId, sourceBlockId);
+        cache.set(key, node);
+        return node;
+      } finally {
+        resolving.delete(key);
+      }
+    }
+
+    await resolveNested(ast);
   }
 
   // ─── Image Resolution ──────────────────────────────────────────────────────
@@ -450,7 +515,8 @@ function blockChildArrays (node: MdBlockNode): MdBlockNode[][] {
   const arrs: MdBlockNode[][] = [];
   if (
     node.type === 'page' || node.type === 'bullet' || node.type === 'ordered' ||
-    node.type === 'callout' || node.type === 'quote' || node.type === 'grid'
+    node.type === 'callout' || node.type === 'quote' || node.type === 'grid' ||
+    node.type === 'syncedBlock'
   ) {
     arrs.push(node.children as MdBlockNode[]);
   }

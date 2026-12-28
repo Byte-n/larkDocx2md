@@ -23,6 +23,8 @@ export type MdBlockNode =
   | ({ type: 'sheetResolved'; title: string; sheets: ResolvedSheet[] } & NestedBlocks)
   | ({ type: 'table'; rows: MdTableRow[] } & NestedBlocks)
   | ({ type: 'grid'; children: MdBlockNode[] } & NestedBlocks)
+  | ({ type: 'syncedBlock'; children: MdBlockNode[] } & NestedBlocks)
+  | ({ type: 'syncedBlockRef'; sourceDocumentId: string; sourceBlockId: string } & NestedBlocks)
   | ({ type: 'html'; content: string } & NestedBlocks);
 
 export type MdTableRow = { cells: MdTableCell[] };

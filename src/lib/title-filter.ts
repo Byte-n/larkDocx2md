@@ -150,8 +150,21 @@ function createHeadingMatchFilter (
   }
 
   function getResult (): TitleFilterResult {
+    // 过滤后只保留 collected 中的块，但 page 块的 children 仍引用整篇文档的根级块，
+    // 会把被过滤掉的兄弟块 id 留给 Parser 并产生大量 "Missing child block" 噪音。
+    // 这里按 collected 实际保留的 id 裁剪 page.children（返回浅拷贝，不修改原始块）。
+    const keptIds = new Set<string>();
+    for (const block of collected) {
+      if (block.block_id) keptIds.add(block.block_id);
+    }
+    const blocks = collected.map(block => {
+      if (block.block_type !== 1 || !block.children) return block;
+      const children = block.children.filter(id => keptIds.has(id));
+      if (children.length === block.children.length) return block;
+      return { ...block, children } as DocxBlock;
+    });
     return {
-      blocks: [...collected],
+      blocks,
       matched: state !== 'scanning',
       availableHeadings: [...seen],
     };

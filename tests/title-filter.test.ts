@@ -141,6 +141,31 @@ describe('createTitleFilter', () => {
     expect(result.blocks[0]!.block_type).toBe(1); // page block
   });
 
+  it('prunes page.children to collected blocks so filtered-out siblings are not referenced', () => {
+    const { pageHandler, getResult } = createTitleFilter({ title: 'X' });
+
+    const page = {
+      block_id: 'page',
+      block_type: 1,
+      children: ['before', 'hx', 'child1', 'after'],
+    } as unknown as DocxBlock;
+    pageHandler([
+      page,
+      makeHeadingBlock(2, 'Before', 'before'),
+      makeTextBlock('beforeText'),
+      makeHeadingBlock(1, 'X', 'hx'),
+      makeTextBlock('child1'),
+      makeHeadingBlock(1, 'After', 'after'),
+    ]);
+
+    const result = getResult();
+    const resultPage = result.blocks[0]!;
+    expect(resultPage.block_type).toBe(1);
+    expect(resultPage.children).toEqual(['hx', 'child1']);
+    // 不修改原始 page 块
+    expect(page.children).toEqual(['before', 'hx', 'child1', 'after']);
+  });
+
   it('returns false from pageHandler when done', () => {
     const { pageHandler } = createTitleFilter({ title: 'A' });
 
